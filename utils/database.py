@@ -120,6 +120,13 @@ class HealthMateDB:
                     visited_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS login_attempts (
+                    email TEXT PRIMARY KEY COLLATE NOCASE,
+                    failed_count INTEGER NOT NULL DEFAULT 0,
+                    locked_until TEXT,
+                    updated_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_assessments_user_id
                     ON assessments(user_id);
                 CREATE INDEX IF NOT EXISTS idx_assessments_created_at
@@ -329,6 +336,82 @@ class HealthMateDB:
                 "DELETE FROM sessions WHERE token_hash = ?",
                 (_hash_token(raw_token),),
             )
+
+    # ------------------------------------------------------------------
+    # Login Rate Limiting
+    # ------------------------------------------------------------------
+
+    def is_login_locked(self, email: str, now: datetime | None = None) -> bool:
+        """Return True if ``email`` is currently locked out after repeated failures."""
+        clean_email = (email or "").strip().lower()
+        if not clean_email:
+            return False
+        ref = (now or _utc_now()).astimezone(timezone.utc)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT locked_until FROM login_attempts WHERE email = ?",
+                (clean_email,),
+            ).fetchone()
+            if row is None or not row["locked_until"]:
+                return False
+            locked_until = _parse_iso(row["locked_until"])
+            if locked_until > ref:
+                return True
+            # Lockout expired — reset counter cleanly.
+            conn.execute("DELETE FROM login_attempts WHERE email = ?", (clean_email,))
+            return False
+
+    def record_failed_login(
+        self,
+        email: str,
+        max_attempts: int = 5,
+        lockout_minutes: int = 15,
+        now: datetime | None = None,
+    ) -> bool:
+        """Increment failed login attempts for ``email``. Returns True if now locked."""
+        clean_email = (email or "").strip().lower()
+        if not clean_email:
+            return False
+        ref = (now or _utc_now()).astimezone(timezone.utc)
+        now_iso = _to_iso(ref)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT failed_count, locked_until FROM login_attempts WHERE email = ?",
+                (clean_email,),
+            ).fetchone()
+            if row is None:
+                count = 1
+            else:
+                # Reset if previous lockout already expired.
+                if row["locked_until"] and _parse_iso(row["locked_until"]) <= ref:
+                    count = 1
+                else:
+                    count = int(row["failed_count"]) + 1
+            locked_until = (
+                _to_iso(ref + timedelta(minutes=lockout_minutes))
+                if count >= max_attempts
+                else None
+            )
+            conn.execute(
+                """
+                INSERT INTO login_attempts (email, failed_count, locked_until, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(email) DO UPDATE SET
+                    failed_count = excluded.failed_count,
+                    locked_until = excluded.locked_until,
+                    updated_at = excluded.updated_at
+                """,
+                (clean_email, count, locked_until, now_iso),
+            )
+            return locked_until is not None
+
+    def clear_failed_logins(self, email: str) -> None:
+        """Clear failed login tracking after a successful sign-in."""
+        clean_email = (email or "").strip().lower()
+        if not clean_email:
+            return
+        with self._connect() as conn:
+            conn.execute("DELETE FROM login_attempts WHERE email = ?", (clean_email,))
 
     # ------------------------------------------------------------------
     # Assessments (Ownership & Role Enforced)

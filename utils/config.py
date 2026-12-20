@@ -27,6 +27,21 @@ EMERGENCY_LIMITATION_NOTE: str = (
     "cannot detect every possible medical emergency."
 )
 
+# Configurable emergency contacts (Pakistan defaults).
+EMERGENCY_CONTACT_RESCUE: str = os.getenv("EMERGENCY_CONTACT_RESCUE", "1122").strip() or "1122"
+EMERGENCY_CONTACT_EDHI: str = os.getenv("EMERGENCY_CONTACT_EDHI", "115").strip() or "115"
+# Optional mental-health helpline — left empty by default until verified by project owner.
+MENTAL_HEALTH_HELPLINE: str = os.getenv("MENTAL_HEALTH_HELPLINE", "").strip()
+
+
+def get_emergency_contacts_text(include_mental_health: bool = False) -> str:
+    """Return formatted local emergency contact numbers."""
+    base = f"Rescue {EMERGENCY_CONTACT_RESCUE} or Edhi {EMERGENCY_CONTACT_EDHI}"
+    if include_mental_health and MENTAL_HEALTH_HELPLINE:
+        return f"{base}, or mental-health support at {MENTAL_HEALTH_HELPLINE}"
+    return base
+
+
 DEFAULT_GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
 ROLE_ADMIN: str = "ADMIN"

@@ -1,47 +1,28 @@
 # Hackathon Presentation Guide: HealthMate AI
 
 ## 1. Problem Statement (30 seconds)
-People searching symptoms online often face overwhelming, unverified advice or single-prompt AI chatbots that treat every question the same way—risking delayed emergency care when serious warning signs are present.
+People searching symptoms online often encounter overwhelming, unverified advice or single-prompt chatbots that risk delaying emergency care when serious warning signs are present.
 
 ## 2. Proposed Solution (30 seconds)
-**HealthMate AI** is a safety-first, multi-agent healthcare assistance prototype. It structures basic patient details, runs transparent rule-based urgency checks **before** calling any LLM, and generates calm, non-diagnostic general guidance with a full offline fallback.
+**HealthMate AI** is a safety-first, multi-agent healthcare assistance web app featuring a minimal public landing page, one common role-detecting login page, private Patient Dashboard with PDF reports and history, and a live SQLite-backed Admin Dashboard with analytics.
 
-## 3. Why Multiple Agents? (45 seconds)
-Instead of one monolithic prompt doing everything:
-- **Separation of concerns** makes each agent simple, testable, and easy to explain.
-- **Deterministic safety beats probabilistic text**: the Urgency Assessment Agent uses transparent Python rules, not an LLM, to classify emergency warning signs.
-- **Resilience**: the system still works cleanly if the Gemini API is unconfigured or offline.
+## 3. Multi-Agent Architecture (45 seconds)
+1. **Patient Information Agent** — Validates age, symptoms, duration, and notes without inventing missing facts.
+2. **Urgency Assessment Agent** — Evaluates transparent safety rules, typo-tolerant fuzzy matching (`rapidfuzz`), clause-level negation & past-history detection, context-aware temperature checks, and gibberish detection.
+3. **Clarification Agent** — Asks up to 3 skippable follow-up questions for non-emergency cases when helpful details are missing.
+4. **Healthcare Guidance Agent** — Uses Google Gemini (`google-genai`) internally with medication/dosage filtering, an escalate-only safety net, and rule-specific local emergency guidance (`1122` / `115`).
+5. **Central Orchestrator** — Coordinates all agents, bypasses Gemini immediately on emergencies, and produces one unified, sanitized report (zero AI/model/agent metadata shown to patients).
 
-## 4. Agent Responsibilities (45 seconds)
-1. **Patient Information Agent** — Validates age, symptoms, duration, and optional notes into a structured JSON record without inventing missing facts.
-2. **Urgency Assessment Agent** — Evaluates transparent safety rules to classify `EMERGENCY`, `NEEDS MEDICAL CONSULTATION`, or `GENERAL GUIDANCE`.
-3. **Healthcare Guidance Agent** — Uses Google Gemini (`google-genai`) with non-diagnostic guardrails, dosage filtering, and safe predefined fallback guidance.
-4. **Central Orchestrator** — Coordinates all three agents, records a live trace log, and short-circuits emergencies instantly.
+## 4. Security & Product Features (30 seconds)
+- Common Login page with automatic backend role detection (`ADMIN` / `PATIENT`).
+- Salted `scrypt` password hashing, strong password policy, 5-attempt login lockout, DB-verified cookie sessions, and strict ownership checks.
+- Separate Admin Dashboard with real DB KPIs, anonymous visitor metrics, searchable Patients, filterable Assessment Records, and Altair trend charts.
+- Consent-before-save history and branded `fpdf2` PDF downloads.
 
-## 5. System Workflow (20 seconds)
-`User Input` → `Patient Information Agent` → `Urgency Assessment Agent` →
-- If `EMERGENCY`: **Immediate red alert + local protocol (Gemini bypassed)**
-- Otherwise: `Healthcare Guidance Agent (Gemini or Safe Fallback)` → `3-Card Results UI`
+## 5. Technologies Used
+Python 3.14 · Streamlit · SQLite (`sqlite3`) · Google Gemini (`google-genai`) · `rapidfuzz` · `fpdf2` · `altair` & `pandas` · `extra-streamlit-components` · `pytest`
 
-## 6. Technologies Used
-- **Python 3.14.11**
-- **Streamlit** (responsive healthcare UI)
-- **Google Gemini API (`google-genai`)**
-- **`python-dotenv`** (secure env var loading)
-- **`pytest`** (unit & integration tests with mocked API calls)
-
-## 7. Live Demonstration Scenarios (90 seconds)
-Click the one-click demo buttons on the main screen:
-- **Scenario A — General Guidance:** Age `22`, `"Mild headache and tiredness"`, `"1 day"` → Green/teal guidance card + safe self-care tips.
-- **Scenario B — Medical Consultation:** Age `35`, `"Persistent fever"`, `"4 days"` → Amber consultation card explaining why professional evaluation is recommended.
-- **Scenario C — Emergency:** Age `45`, `"Severe difficulty breathing"`, `"Started recently"` → Prominent red emergency alert shown immediately. Expand the **Multi-Agent Orchestrator Trace** to prove Gemini was bypassed.
-
-## 8. Innovation & Limitations
-- **Innovation:** Hybrid rule-based safety gate + LLM guidance + real-time inspectable agent trace + zero-key offline reliability.
-- **Limitations:** Educational prototype only; not a medical diagnosis tool; rule-based patterns cover common warning signs and cannot detect every possible emergency; no database or EHR integration.
-
-## 9. Future Improvements
-- Multilingual symptom intake and guidance for broader accessibility.
-- Clinician-reviewed triage rule sets and structured symptom questionnaires.
-- Voice input and accessible screen-reader optimizations.
-- Optional exportable visit summary (PDF) for users to bring to a real doctor.
+## 6. Known Limitations
+- Educational prototype only; **not** clinically validated, HIPAA-compliant, or a medical diagnosis tool.
+- Rule-based coverage cannot detect every possible medical emergency.
+- English input only; single-instance SQLite storage.

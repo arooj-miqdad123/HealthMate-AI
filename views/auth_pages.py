@@ -24,7 +24,11 @@ def _render_auth_topbar(navigate: Callable[[str], None]) -> None:
             navigate("landing")
 
 
-def render_login_page(db: HealthMateDB, navigate: Callable[[str], None]) -> None:
+def render_login_page(
+    db: HealthMateDB,
+    navigate: Callable[[str], None],
+    on_login_success: Callable[[str], None] | None = None,
+) -> None:
     """Render the SINGLE common login page for all users.
 
     Contains ONLY Email Address, Password, Login button, and Register link.
@@ -69,6 +73,9 @@ def render_login_page(db: HealthMateDB, navigate: Callable[[str], None]) -> None
                     st.session_state["session_token"] = raw_token
                     st.session_state.pop("pending_assessment_report", None)
                     st.session_state.pop("selected_report_id", None)
+                    st.session_state.pop("clarification_state", None)
+                    if on_login_success is not None:
+                        on_login_success(raw_token)
                     target = get_redirect_page_for_role(user["role"])
                     navigate(target)
                 else:
@@ -117,7 +124,7 @@ def render_register_page(db: HealthMateDB, navigate: Callable[[str], None]) -> N
                 password = st.text_input(
                     "Password",
                     type="password",
-                    placeholder="Minimum 8 characters",
+                    placeholder="Min 8 chars, include a letter and number",
                     key="reg_password",
                 )
                 confirm_password = st.text_input(

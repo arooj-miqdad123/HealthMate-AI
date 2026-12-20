@@ -615,16 +615,18 @@ def render_unified_report(
     ) or '<span style="color:#718477;">Not specified</span>'
 
     warning_signs = assessment.get("warning_signs") or []
+    factors_heading = assessment.get("factors_heading") or "Key factors identified"
     signs_html = ""
     if warning_signs:
         items = "".join(f"<li><strong>{html.escape(str(s))}</strong></li>" for s in warning_signs)
         signs_html = (
             f'<div style="margin-top:0.55rem;font-size:0.9rem;color:{COLOR_TEXT};">'
-            f"<strong>Key factors identified:</strong>"
+            f"<strong>{html.escape(str(factors_heading))}:</strong>"
             f'<ul class="hm-rec-list" style="margin-bottom:0.2rem;">{items}</ul>'
             "</div>"
         )
 
+    precautions_heading = guidance.get("precautions_heading") or "General Precautions & Self-Care"
     precautions = guidance.get("precautions_and_self_care") or []
     precautions_html = "".join(f"<li>{html.escape(str(p))}</li>" for p in precautions)
 
@@ -698,7 +700,7 @@ def render_unified_report(
                 {html.escape(str(guidance.get("overview", "")))}
             </p>
             <div style="font-weight:700;color:{COLOR_FOREST};font-size:0.94rem;">
-                General Precautions &amp; Self-Care
+                {html.escape(str(precautions_heading))}
             </div>
             <ul class="hm-rec-list">{precautions_html}</ul>
             <div class="hm-card-soft">

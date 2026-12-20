@@ -12,7 +12,11 @@ from typing import Any
 
 from agents.urgency_agent import EMERGENCY, NEEDS_MEDICAL_CONSULTATION
 from orchestrator import AssessmentResult
-from utils.config import DISCLAIMER_TEXT
+from utils.config import (
+    DISCLAIMER_TEXT,
+    EMERGENCY_CONTACT_RESCUE,
+    get_emergency_contacts_text,
+)
 
 # Clean any internal technical phrasing that may appear in underlying helper text.
 _TECHNICAL_SCRUB_PATTERNS: tuple[tuple[str, str], ...] = (
@@ -64,6 +68,35 @@ _DEFAULT_WARNING_SIGNS_BY_CATEGORY = {
     ),
 }
 
+# Rule-specific "Warning Signs Requiring Medical Attention" messages so each
+# emergency displays relevant guidance instead of generic breathing/chest-pain text.
+_WARNING_SIGNS_BY_RULE: dict[str, str] = {
+    "EMG_SELF_HARM": (
+        f"If you feel you may act on these thoughts, or you are in immediate danger, "
+        f"call Rescue {EMERGENCY_CONTACT_RESCUE} right now. Do not wait."
+    ),
+    "EMG_OVERDOSE": (
+        "Seek emergency medical services immediately if the person becomes drowsy, "
+        "confused, unresponsive, vomits repeatedly, has trouble breathing, or develops "
+        "a seizure. Bring the container or label with you if it is safe to do so."
+    ),
+    "EMG_SEIZURE": (
+        "Call emergency services immediately if the seizure lasts longer than 5 minutes, "
+        "repeats without full recovery, causes an injury, involves breathing trouble, "
+        "or is the person's first seizure."
+    ),
+    "EMG_PREGNANCY": (
+        "Go to emergency obstetric care immediately for heavy bleeding, worsening "
+        "abdominal or pelvic pain, dizziness, fainting, fever, fluid leakage, "
+        "or reduced fetal movement."
+    ),
+    "EMG_HEAD_INJURY": (
+        "Call emergency services immediately for repeated vomiting, worsening drowsiness, "
+        "confusion, slurred speech, unequal pupils, severe headache, seizures, "
+        "or any loss of consciousness after a head injury."
+    ),
+}
+
 
 def _sanitize_text(text: str) -> str:
     """Remove internal/technical references while preserving clear clinical safety messaging."""
@@ -71,6 +104,19 @@ def _sanitize_text(text: str) -> str:
     for pattern, replacement in _TECHNICAL_SCRUB_PATTERNS:
         cleaned = re.sub(pattern, replacement, cleaned, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _resolve_warning_signs_text(urgency_category: str, triggered_ids: set[str]) -> str:
+    """Return rule-tailored warning-signs text, prioritizing self-harm."""
+    if "EMG_SELF_HARM" in triggered_ids:
+        return _WARNING_SIGNS_BY_RULE["EMG_SELF_HARM"]
+    for rule_id in ("EMG_OVERDOSE", "EMG_SEIZURE", "EMG_PREGNANCY", "EMG_HEAD_INJURY"):
+        if rule_id in triggered_ids:
+            return _WARNING_SIGNS_BY_RULE[rule_id]
+    return _DEFAULT_WARNING_SIGNS_BY_CATEGORY.get(
+        urgency_category,
+        _DEFAULT_WARNING_SIGNS_BY_CATEGORY["GENERAL GUIDANCE"],
+    )
 
 
 def build_unified_report(
@@ -87,31 +133,56 @@ def build_unified_report(
     guidance = assessment.guidance
     timestamp = created_at or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
+    triggered_ids = {r.get("id", "") for r in urgency.triggered_rules}
+    is_self_harm = "EMG_SELF_HARM" in triggered_ids
+
     symptoms_list = [s.strip() for s in patient.symptoms if s.strip()]
     symptoms_summary = ", ".join(s.title() for s in symptoms_list) or "Not specified"
 
-    explanation = _sanitize_text(urgency.explanation)
-    recommended_action = _sanitize_text(urgency.recommended_action)
     overview = _sanitize_text(guidance.general_explanation)
     precautions = [_sanitize_text(item) for item in guidance.safe_recommendations if item.strip()]
     next_steps = _sanitize_text(guidance.when_to_seek_care)
 
-    if urgency.category == EMERGENCY:
+    if is_self_harm:
+        mh_contacts = get_emergency_contacts_text(include_mental_health=True)
         summary = (
-            f"Your reported details ({symptoms_summary}) include potential emergency "
-            "warning signs that require immediate medical attention."
+            "You shared that you are having thoughts of harming yourself. "
+            "You are not alone, and help is available right now."
         )
-    elif urgency.category == NEEDS_MEDICAL_CONSULTATION:
-        summary = (
-            f"Based on your reported symptoms ({symptoms_summary}) and duration "
-            f"({patient.duration}), a consultation with a qualified healthcare "
-            "professional is recommended."
+        explanation = (
+            "Immediate support from someone you trust or an emergency service "
+            "matters right now. You deserve care, understanding, and a safe "
+            "space to get through this moment."
         )
+        recommended_action = (
+            f"Please reach out to {mh_contacts} or a trusted person right away "
+            "so you can stay safe and supported."
+        )
+        warning_items = ["Thoughts of self-harm — you deserve support right now."]
+        factors_heading = "Why we are sharing this support"
+        precautions_heading = "Immediate Support Steps"
     else:
-        summary = (
-            f"For your reported symptoms ({symptoms_summary}) lasting {patient.duration}, "
-            "general educational guidance and symptom monitoring are suggested."
-        )
+        explanation = _sanitize_text(urgency.explanation)
+        recommended_action = _sanitize_text(urgency.recommended_action)
+        warning_items = list(urgency.warning_signs)
+        factors_heading = "Key factors identified"
+        precautions_heading = "General Precautions & Self-Care"
+        if urgency.category == EMERGENCY:
+            summary = (
+                f"Your reported details ({symptoms_summary}) include potential emergency "
+                "warning signs that require immediate medical attention."
+            )
+        elif urgency.category == NEEDS_MEDICAL_CONSULTATION:
+            summary = (
+                f"Based on your reported symptoms ({symptoms_summary}) and duration "
+                f"({patient.duration}), a consultation with a qualified healthcare "
+                "professional is recommended."
+            )
+        else:
+            summary = (
+                f"For your reported symptoms ({symptoms_summary}) lasting {patient.duration}, "
+                "general educational guidance and symptom monitoring are suggested."
+            )
 
     return {
         "assessment_date": timestamp,
@@ -127,15 +198,16 @@ def build_unified_report(
             "urgency_category": urgency.category,
             "summary": summary,
             "explanation": explanation,
-            "warning_signs": list(urgency.warning_signs),
+            "warning_signs": warning_items,
+            "factors_heading": factors_heading,
         },
         "recommended_action": recommended_action,
         "healthcare_guidance": {
             "overview": overview,
+            "precautions_heading": precautions_heading,
             "precautions_and_self_care": precautions,
-            "warning_signs_to_watch": _DEFAULT_WARNING_SIGNS_BY_CATEGORY.get(
-                urgency.category,
-                _DEFAULT_WARNING_SIGNS_BY_CATEGORY["GENERAL GUIDANCE"],
+            "warning_signs_to_watch": _resolve_warning_signs_text(
+                urgency.category, triggered_ids
             ),
             "next_steps": next_steps,
         },

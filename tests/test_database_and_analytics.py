@@ -42,8 +42,8 @@ def test_persistence_stats_filters_and_analytics(tmp_path: Path):
     db_file = tmp_path / "persist.db"
     db = HealthMateDB(db_file)
 
-    _, _, p1 = register_patient(db, "Zara Khan", "zara@example.com", "Password123", "Password123")
-    _, _, p2 = register_patient(db, "Omar Ali", "omar@example.com", "Password123", "Password123")
+    _, _, p1 = register_patient(db, "Zara Khan", "zara@example.com", "ZaraSecure99!", "ZaraSecure99!")
+    _, _, p2 = register_patient(db, "Omar Ali", "omar@example.com", "OmarSecure99!", "OmarSecure99!")
     assert p1 and p2
     db.ensure_admin("Admin", "admin@example.com", hash_password("AdminPass123!"))
 

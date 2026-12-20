@@ -213,6 +213,35 @@ def _render_patient_dashboard(
                 navigate("patient_history")
 
 
+def _finalize_assessment(
+    db: HealthMateDB,
+    user: dict[str, Any],
+    assessment_result: Any,
+    consent_save: bool,
+) -> None:
+    """Build and optionally persist the unified report in session state."""
+    unified = build_unified_report(
+        assessment=assessment_result,
+        patient_name=user["full_name"],
+    )
+    saved_id: int | None = None
+    if consent_save:
+        saved_id = db.save_assessment(
+            user_id=int(user["id"]),
+            patient_name=user["full_name"],
+            age=int(assessment_result.patient.age or 0),
+            symptoms=assessment_result.patient.symptoms,
+            duration=assessment_result.patient.duration,
+            additional_information=assessment_result.patient.additional_information,
+            urgency_category=unified["health_assessment"]["urgency_category"],
+            unified_report=unified,
+            created_at=unified["assessment_date"],
+        )
+    st.session_state["pending_assessment_report"] = unified
+    st.session_state["pending_assessment_saved_id"] = saved_id
+    st.session_state["pending_assessment_consented"] = consent_save
+
+
 def _render_new_assessment(
     db: HealthMateDB,
     user: dict[str, Any],
@@ -288,41 +317,117 @@ def _render_new_assessment(
 
     if submitted:
         orchestrator = HealthMateOrchestrator()
-        with st.spinner("Preparing your health assessment report..."):
-            assessment_result = orchestrator.run_assessment(
-                age=age,
-                symptoms=symptoms,
-                duration=duration,
-                additional_information=additional_info,
-            )
+        status, record, _urgency, clarification = orchestrator.get_clarification_questions(
+            age=age,
+            symptoms=symptoms,
+            duration=duration,
+            additional_information=additional_info,
+        )
 
-        if assessment_result.status == "invalid_input":
+        if status == "invalid_input":
             st.session_state.pop("pending_assessment_report", None)
             st.session_state.pop("pending_assessment_saved_id", None)
+            st.session_state.pop("clarification_state", None)
             st.error("Please review the following details before submitting:")
-            for err in assessment_result.patient.errors:
+            for err in record.errors:
                 st.warning(err)
-        else:
-            unified = build_unified_report(
-                assessment=assessment_result,
-                patient_name=user["full_name"],
+        elif status == "needs_clarification":
+            st.session_state.pop("pending_assessment_report", None)
+            st.session_state.pop("pending_assessment_saved_id", None)
+            st.session_state.pop("clarification_state", None)
+            st.info(
+                "We couldn't recognize clear symptoms from your description. "
+                "Please describe what you are feeling in a few simple words "
+                "(for example, 'mild headache', 'fever', 'cough', or 'stomach pain')."
             )
-            saved_id: int | None = None
-            if consent_save:
-                saved_id = db.save_assessment(
-                    user_id=int(user["id"]),
-                    patient_name=user["full_name"],
-                    age=int(assessment_result.patient.age or 0),
-                    symptoms=assessment_result.patient.symptoms,
-                    duration=assessment_result.patient.duration,
-                    additional_information=assessment_result.patient.additional_information,
-                    urgency_category=unified["health_assessment"]["urgency_category"],
-                    unified_report=unified,
-                    created_at=unified["assessment_date"],
+        elif status == "emergency":
+            # Never ask follow-up questions for EMERGENCY cases.
+            st.session_state.pop("clarification_state", None)
+            with st.spinner("Preparing urgent guidance..."):
+                assessment_result = orchestrator.run_assessment(
+                    age=age,
+                    symptoms=symptoms,
+                    duration=duration,
+                    additional_information=additional_info,
                 )
-            st.session_state["pending_assessment_report"] = unified
-            st.session_state["pending_assessment_saved_id"] = saved_id
-            st.session_state["pending_assessment_consented"] = consent_save
+            _finalize_assessment(db, user, assessment_result, consent_save)
+        elif clarification.has_questions:
+            st.session_state.pop("pending_assessment_report", None)
+            st.session_state.pop("pending_assessment_saved_id", None)
+            st.session_state["clarification_state"] = {
+                "age": age,
+                "symptoms": symptoms,
+                "duration": duration,
+                "additional_information": additional_info,
+                "consent_save": consent_save,
+                "questions": clarification.questions,
+            }
+        else:
+            st.session_state.pop("clarification_state", None)
+            with st.spinner("Preparing your health assessment report..."):
+                assessment_result = orchestrator.run_assessment(
+                    age=age,
+                    symptoms=symptoms,
+                    duration=duration,
+                    additional_information=additional_info,
+                    include_clarification_trace=True,
+                )
+            _finalize_assessment(db, user, assessment_result, consent_save)
+
+    clar_state = st.session_state.get("clarification_state")
+    if clar_state is not None:
+        st.markdown("---")
+        with st.container(border=True):
+            st.markdown("#### A Few Quick Optional Questions")
+            st.caption(
+                "Sharing these extra details helps make your assessment report more relevant. "
+                "You can answer below and click Continue, or skip straight to your report."
+            )
+            with st.form("clarification_followup_form"):
+                answers: list[str] = []
+                for idx, question in enumerate(clar_state["questions"]):
+                    ans = st.text_input(
+                        question,
+                        key=f"clar_ans_{idx}",
+                        placeholder="Optional short answer",
+                    )
+                    answers.append(ans.strip())
+                btn_c, btn_s, _ = st.columns([1.2, 1.5, 2.0])
+                with btn_c:
+                    cont_clicked = st.form_submit_button(
+                        "Continue", type="primary", use_container_width=True
+                    )
+                with btn_s:
+                    skip_clicked = st.form_submit_button(
+                        "Skip and get my report", type="secondary", use_container_width=True
+                    )
+
+            if cont_clicked or skip_clicked:
+                combined_note = (clar_state.get("additional_information") or "").strip()
+                if cont_clicked:
+                    extra_parts = [
+                        f"{q} {a}"
+                        for q, a in zip(clar_state["questions"], answers)
+                        if a
+                    ]
+                    if extra_parts:
+                        addition = " ; ".join(extra_parts)
+                        combined_note = f"{combined_note} ; {addition}".strip(" ;")
+                orchestrator = HealthMateOrchestrator()
+                with st.spinner("Preparing your health assessment report..."):
+                    assessment_result = orchestrator.run_assessment(
+                        age=clar_state["age"],
+                        symptoms=clar_state["symptoms"],
+                        duration=clar_state["duration"],
+                        additional_information=combined_note,
+                        include_clarification_trace=True,
+                    )
+                saved_consent = bool(clar_state.get("consent_save", True))
+                st.session_state.pop("clarification_state", None)
+                if assessment_result.status == "needs_clarification":
+                    st.info(assessment_result.clarification_message)
+                else:
+                    _finalize_assessment(db, user, assessment_result, saved_consent)
 
     pending_report = st.session_state.get("pending_assessment_report")
     if pending_report is not None:

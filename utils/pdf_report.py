@@ -11,6 +11,8 @@ from typing import Any
 
 from fpdf import FPDF
 
+from utils.config import EMERGENCY_CONTACT_EDHI, EMERGENCY_CONTACT_RESCUE, MENTAL_HEALTH_HELPLINE
+
 # Approved colour palette (RGB tuples)
 _FOREST = (53, 87, 71)       # #355747
 _SAGE = (168, 184, 160)      # #A8B8A0
@@ -135,6 +137,18 @@ def generate_report_pdf(
     pdf.set_text_color(*_WHITE)
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 9, _safe_text(f"  URGENCY CATEGORY: {urgency}"), fill=True, new_x="LMARGIN", new_y="NEXT")
+    if urgency == "EMERGENCY":
+        contact_line = (
+            f"  Emergency Contacts: Rescue {EMERGENCY_CONTACT_RESCUE}  |  Edhi {EMERGENCY_CONTACT_EDHI}"
+        )
+        if MENTAL_HEALTH_HELPLINE:
+            contact_line += f"  |  Support: {MENTAL_HEALTH_HELPLINE}"
+        pdf.set_fill_color(*_IVORY)
+        pdf.set_text_color(*_EMERGENCY)
+        pdf.set_draw_color(*_EMERGENCY)
+        pdf.set_font("Helvetica", "B", 9.8)
+        pdf.cell(0, 7.5, _safe_text(contact_line), fill=True, border=1, new_x="LMARGIN", new_y="NEXT")
+        pdf.set_draw_color(*_BORDER)
     pdf.ln(2)
 
     # A. Patient Information
@@ -168,10 +182,11 @@ def generate_report_pdf(
 
     warning_signs = assessment.get("warning_signs") or []
     if warning_signs:
+        factors_heading = assessment.get("factors_heading") or "Key Factors Noted"
         pdf.ln(1.5)
         pdf.set_font("Helvetica", "B", 9.8)
         pdf.set_text_color(*_FOREST)
-        pdf.cell(0, 6, "Key Factors Noted:", new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 6, _safe_text(f"{factors_heading}:"), new_x="LMARGIN", new_y="NEXT")
         pdf.set_font("Helvetica", "", 9.8)
         pdf.set_text_color(*_TEXT)
         for sign in warning_signs:
@@ -203,10 +218,11 @@ def generate_report_pdf(
 
     precautions = guidance.get("precautions_and_self_care") or []
     if precautions:
+        precautions_heading = guidance.get("precautions_heading") or "General Precautions & Self-Care"
         pdf.ln(2)
         pdf.set_font("Helvetica", "B", 10)
         pdf.set_text_color(*_FOREST)
-        pdf.cell(0, 6, "General Precautions & Self-Care:", new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 6, _safe_text(f"{precautions_heading}:"), new_x="LMARGIN", new_y="NEXT")
         pdf.set_font("Helvetica", "", 9.8)
         pdf.set_text_color(*_TEXT)
         for item in precautions:

@@ -14,6 +14,31 @@ from utils.database import AuthorizationError, HealthMateDB
 
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 _MIN_PASSWORD_LEN = 8
+_MAX_LOGIN_ATTEMPTS = 5
+_LOCKOUT_MINUTES = 15
+_COMMON_PASSWORDS: frozenset[str] = frozenset(
+    {
+        "password",
+        "password1",
+        "password123",
+        "12345678",
+        "123456789",
+        "1234567890",
+        "qwerty123",
+        "qwertyuiop",
+        "admin123",
+        "admin1234",
+        "welcome1",
+        "welcome123",
+        "letmein1",
+        "letmein123",
+        "iloveyou1",
+        "abc12345",
+        "changeme1",
+        "health123",
+        "passw0rd",
+    }
+)
 _SCRYPT_N = 2**14
 _SCRYPT_R = 8
 _SCRYPT_P = 1
@@ -22,6 +47,22 @@ _SCRYPT_P = 1
 def validate_email(email: str) -> bool:
     """Return True if ``email`` looks like a valid email address."""
     return bool(email and _EMAIL_RE.fullmatch(email.strip()))
+
+
+def validate_password_policy(password: str) -> list[str]:
+    """Validate password strength (min 8 chars, letter + digit, not common)."""
+    errors: list[str] = []
+    if not password:
+        return ["Password is required."]
+    if len(password) < _MIN_PASSWORD_LEN:
+        errors.append(f"Password must be at least {_MIN_PASSWORD_LEN} characters long.")
+    if not re.search(r"[A-Za-z]", password):
+        errors.append("Password must include at least one letter.")
+    if not re.search(r"\d", password):
+        errors.append("Password must include at least one number.")
+    if password.strip().lower() in _COMMON_PASSWORDS:
+        errors.append("Please choose a stronger, less common password.")
+    return errors
 
 
 def hash_password(password: str) -> str:
@@ -77,10 +118,7 @@ def validate_registration_fields(
         errors.append("Email address is required.")
     elif not validate_email(email):
         errors.append("Please enter a valid email address.")
-    if not password:
-        errors.append("Password is required.")
-    elif len(password) < _MIN_PASSWORD_LEN:
-        errors.append(f"Password must be at least {_MIN_PASSWORD_LEN} characters long.")
+    errors.extend(validate_password_policy(password))
     if not confirm_password:
         errors.append("Please confirm your password.")
     elif password and password != confirm_password:
@@ -122,7 +160,7 @@ def authenticate_user(
     email: str,
     password: str,
 ) -> tuple[bool, str, str | None, dict[str, Any] | None]:
-    """Verify credentials against SQLite and detect the user's real role automatically.
+    """Verify credentials against SQLite with rate limiting and auto role detection.
 
     Returns ``(ok, message, session_token, public_user)``.
     """
@@ -130,10 +168,31 @@ def authenticate_user(
     if not clean_email or not password:
         return False, "Please enter both your email address and password.", None, None
 
+    if db.is_login_locked(clean_email):
+        return (
+            False,
+            "Too many failed login attempts. Please try again later.",
+            None,
+            None,
+        )
+
     user = db.get_user_by_email(clean_email)
     if user is None or not verify_password(password, user["password_hash"]):
+        now_locked = db.record_failed_login(
+            clean_email,
+            max_attempts=_MAX_LOGIN_ATTEMPTS,
+            lockout_minutes=_LOCKOUT_MINUTES,
+        )
+        if now_locked:
+            return (
+                False,
+                "Invalid email address or password. Too many failed login attempts — please try again later.",
+                None,
+                None,
+            )
         return False, "Invalid email address or password.", None, None
 
+    db.clear_failed_logins(clean_email)
     raw_token = db.create_session(int(user["id"]))
     public_user = {
         "id": int(user["id"]),
